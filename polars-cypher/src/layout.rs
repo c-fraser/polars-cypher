@@ -223,11 +223,10 @@ impl GraphWriter {
         for (rel_type, table) in self.relationships {
             let file = files.assign(RELATIONSHIPS_DIR, &rel_type);
             let (row_count, schema) = table.write(&self.root.join(&file), &types)?;
-            let endpoint_labels =
-                |endpoint| endpoint_labels(&self.root, &file, endpoint, &node_tables);
+            let (src_labels, dst_labels) = endpoint_labels(&self.root, &file, &node_tables)?;
             rel_tables.push(RelTable {
-                src_labels: endpoint_labels(SRC_COL)?,
-                dst_labels: endpoint_labels(DST_COL)?,
+                src_labels,
+                dst_labels,
                 rel_type,
                 file,
                 row_count,
@@ -457,37 +456,76 @@ fn build_chunk(rows: &[StagedRow], schema: &[PropertySchema]) -> Result<DataFram
     DataFrame::new(rows.len(), columns).map_err(|e| Error::wrap("failed to build table", e))
 }
 
-/// The labels of the nodes that `relationships`'s `endpoint` column refers to, among the
-/// `node_tables`.
+/// The labels of the nodes that `relationships`'s source and target columns refer to, among the `node_tables`.
 fn endpoint_labels(
     root: &Path,
     relationships: &str,
-    endpoint: &str,
     node_tables: &[NodeTable],
-) -> Result<Vec<String>, Error> {
-    let relationships = root.join(relationships);
-    let mut labels = Vec::new();
-    for table in node_tables {
-        let Some(label) = &table.label else {
-            continue;
-        };
-        let ids = scan_parquet(&relationships)?.select([col(endpoint).alias(ID_COL)]);
-        let nodes = scan_parquet(&root.join(&table.file))?.select([col(ID_COL)]);
-        let matched = ids
-            .join(
-                nodes,
-                [col(ID_COL)],
-                [col(ID_COL)],
-                JoinArgs::new(JoinType::Semi),
-            )
-            .limit(1)
-            .collect()
-            .map_err(|e| Error::wrap(format!("failed to read {}", relationships.display()), e))?;
-        if matched.height() > 0 {
-            labels.push(label.clone());
-        }
+) -> Result<(Vec<String>, Vec<String>), Error> {
+    let labeled: Vec<_> = node_tables
+        .iter()
+        .filter_map(|table| Some((table.label.as_ref()?, &table.file)))
+        .collect();
+    if labeled.is_empty() {
+        return Ok(Default::default());
     }
-    Ok(labels)
+    let nodes = labeled
+        .iter()
+        .enumerate()
+        .map(|(i, (_, file))| {
+            Ok(scan_parquet(&root.join(file))?.select([
+                col(ID_COL),
+                lit(i as u32).cast(DataType::UInt32).alias(LABEL_COL),
+            ]))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let relationships = root.join(relationships);
+    // stack both endpoints, so a single join finds every (endpoint, label) pair
+    let ids = [SRC_COL, DST_COL]
+        .into_iter()
+        .enumerate()
+        .map(|(i, endpoint)| {
+            Ok(scan_parquet(&relationships)?.select([
+                col(endpoint).alias(ID_COL),
+                lit(i as u32).cast(DataType::UInt32).alias(ENDPOINT_COL),
+            ]))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let failed = |e| Error::wrap(format!("failed to read {}", relationships.display()), e);
+    let matched = concat(ids, UnionArgs::default())
+        .map_err(failed)?
+        .join(
+            concat(nodes, UnionArgs::default()).map_err(failed)?,
+            [col(ID_COL)],
+            [col(ID_COL)],
+            JoinArgs::new(JoinType::Inner),
+        )
+        .select([col(ENDPOINT_COL), col(LABEL_COL)])
+        .unique(None, UniqueKeepStrategy::Any)
+        .collect()
+        .map_err(failed)?;
+    let mut found = [vec![false; labeled.len()], vec![false; labeled.len()]];
+    let endpoint = matched
+        .column(ENDPOINT_COL)
+        .and_then(|c| c.u32())
+        .map_err(failed)?;
+    let label = matched
+        .column(LABEL_COL)
+        .and_then(|c| c.u32())
+        .map_err(failed)?;
+    for (endpoint, label) in endpoint.into_no_null_iter().zip(label.into_no_null_iter()) {
+        found[endpoint as usize][label as usize] = true;
+    }
+    // keep the node tables' order, regardless of the join's
+    let [src, dst] = found.map(|found| {
+        labeled
+            .iter()
+            .zip(found)
+            .filter(|(_, found)| *found)
+            .map(|((label, _), _)| label.to_string())
+            .collect()
+    });
+    Ok((src, dst))
 }
 
 /// The properties of a node or relationship, by name.
@@ -730,6 +768,12 @@ fn scan_parquet(path: &Path) -> Result<LazyFrame, Error> {
     LazyFrame::scan_parquet(PlRefPath::new(path_str.to_string()), Default::default())
         .map_err(|e| Error::wrap(format!("failed to scan {}", path.display()), e))
 }
+
+/// The label index column of the node lookup in [`endpoint_labels`].
+const LABEL_COL: &str = "_label";
+
+/// The endpoint index column of the stacked relationship ids in [`endpoint_labels`].
+const ENDPOINT_COL: &str = "_endpoint";
 
 const NODES_DIR: &str = "nodes";
 
