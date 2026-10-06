@@ -192,10 +192,17 @@ impl GraphWriter {
 
     /// Write every table's *Parquet* file and the `manifest.json`, remove the staged rows, and
     /// return the [`Graph`].
+    ///
+    /// Any *Parquet* files already in the graph's `nodes/` and `relationships/` directories, such
+    /// as the tables of an earlier graph written to the same path, are removed first.
     pub fn write(self) -> Result<Graph, Error> {
         let types = resolve(&self.types);
-        create_dir(&self.root.join(NODES_DIR))?;
-        create_dir(&self.root.join(RELATIONSHIPS_DIR))?;
+        for dir in [NODES_DIR, RELATIONSHIPS_DIR] {
+            let dir = self.root.join(dir);
+            // an earlier graph's tables would otherwise linger beside this one's
+            remove_parquet_files(&dir)?;
+            create_dir(&dir)?;
+        }
         let mut files = FileNames::default();
 
         // `None` sorts first, so the unlabeled table claims its file name before any label
@@ -413,6 +420,23 @@ fn staging_dir(root: &Path) -> PathBuf {
 fn create_dir(path: &Path) -> Result<(), Error> {
     fs::create_dir_all(path)
         .map_err(|e| Error::wrap(format!("failed to create {}", path.display()), e))
+}
+
+/// Remove the *Parquet* files in `dir`, if any exist.
+fn remove_parquet_files(dir: &Path) -> Result<(), Error> {
+    let failed = |e| Error::wrap(format!("failed to clear {}", dir.display()), e);
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(failed(e)),
+    };
+    for entry in entries {
+        let path = entry.map_err(failed)?.path();
+        if path.extension().is_some_and(|ext| ext == "parquet") {
+            fs::remove_file(&path).map_err(failed)?;
+        }
+    }
+    Ok(())
 }
 
 /// Build a table chunk from `rows` using the `schema`.
@@ -971,6 +995,28 @@ mod tests {
         assert_eq!(u64s(&df, DST_COL), vec![0, 0, 1, 1]);
         // relationship ids follow node ids and stay distinct for parallel edges
         assert_eq!(u64s(&df, ID_COL), vec![2, 3, 4, 5]);
+        let _ = fs::remove_dir_all(&graph.root);
+    }
+
+    #[test]
+    fn remove_stale_tables() {
+        let first = write_graph("stale", |w| {
+            let a = w.add_node(["Old"], Properties::new())?;
+            w.add_relationship(a, a, "OLD", Properties::new())
+        });
+        let mut writer = GraphWriter::create(&first.root).unwrap();
+        writer.add_node(["New"], Properties::new()).unwrap();
+        let graph = writer.write().unwrap();
+        let files = |dir: &str| -> Vec<String> {
+            let mut files: Vec<String> = fs::read_dir(graph.root.join(dir))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            files.sort();
+            files
+        };
+        assert_eq!(files(NODES_DIR), ["New.parquet"]);
+        assert!(files(RELATIONSHIPS_DIR).is_empty());
         let _ = fs::remove_dir_all(&graph.root);
     }
 

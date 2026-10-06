@@ -2557,7 +2557,7 @@ dependencies = [
 
 [[package]]
 name = "polars-cypher"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bincode",
  "chrono",
@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "polars-cypher-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "polars-cypher",
