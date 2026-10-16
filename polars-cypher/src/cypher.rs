@@ -180,6 +180,100 @@ impl Expr {
         }
     }
 
+    /// Whether `self` and `other` are the same expression, ignoring their [`Span`]s.
+    ///
+    /// Two occurrences of the same expression in a query differ only in their spans, e.g. an
+    /// `ORDER BY` key and the `RETURN` item it refers to.
+    pub fn eq_ignoring_spans(&self, other: &Expr) -> bool {
+        use Expr::*;
+        match (self, other) {
+            (Literal(la, _), Literal(lb, _)) => la == lb,
+            (Parameter(na, _), Parameter(nb, _)) => na == nb,
+            (Variable(na, _), Variable(nb, _)) => na == nb,
+            (
+                Property {
+                    base: ba, name: na, ..
+                },
+                Property {
+                    base: bb, name: nb, ..
+                },
+            ) => na == nb && ba.eq_ignoring_spans(bb),
+            (Not(ia, _), Not(ib, _)) | (Neg(ia, _), Neg(ib, _)) => ia.eq_ignoring_spans(ib),
+            (
+                Binary {
+                    op: oa,
+                    lhs: la,
+                    rhs: ra,
+                    ..
+                },
+                Binary {
+                    op: ob,
+                    lhs: lb,
+                    rhs: rb,
+                    ..
+                },
+            ) => oa == ob && la.eq_ignoring_spans(lb) && ra.eq_ignoring_spans(rb),
+            (
+                IsNull {
+                    expr: ea,
+                    negated: na,
+                    ..
+                },
+                IsNull {
+                    expr: eb,
+                    negated: nb,
+                    ..
+                },
+            ) => na == nb && ea.eq_ignoring_spans(eb),
+            (
+                InList {
+                    expr: ea, list: la, ..
+                },
+                InList {
+                    expr: eb, list: lb, ..
+                },
+            ) => ea.eq_ignoring_spans(eb) && la.eq_ignoring_spans(lb),
+            (
+                StringMatch {
+                    op: oa,
+                    expr: ea,
+                    pattern: pa,
+                    ..
+                },
+                StringMatch {
+                    op: ob,
+                    expr: eb,
+                    pattern: pb,
+                    ..
+                },
+            ) => oa == ob && ea.eq_ignoring_spans(eb) && pa.eq_ignoring_spans(pb),
+            (List(ia, _), List(ib, _)) => {
+                ia.len() == ib.len() && ia.iter().zip(ib).all(|(x, y)| x.eq_ignoring_spans(y))
+            }
+            (
+                FunctionCall {
+                    name: na,
+                    args: aa,
+                    distinct: da,
+                    ..
+                },
+                FunctionCall {
+                    name: nb,
+                    args: ab,
+                    distinct: db,
+                    ..
+                },
+            ) => {
+                na == nb
+                    && da == db
+                    && aa.len() == ab.len()
+                    && aa.iter().zip(ab).all(|(x, y)| x.eq_ignoring_spans(y))
+            }
+            (CountStar(_), CountStar(_)) => true,
+            _ => false,
+        }
+    }
+
     /// Call `f` on this expression, then on each of its subexpressions.
     pub fn visit(&self, f: &mut impl FnMut(&Expr)) {
         f(self);
