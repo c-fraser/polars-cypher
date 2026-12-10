@@ -13,12 +13,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: check code
-        run: make check
+      - name: install nix
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - name: lint code
+        run: nix develop -c just lint
       - name: run tests
-        run: make test
+        run: nix develop -c just test
       - name: check crates
-        run: cargo publish --workspace --dry-run
+        run: nix develop -c cargo publish --workspace --dry-run
       # see https://github.com/goreleaser/example-rust
       - name: setup zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
@@ -34,7 +36,7 @@ jobs:
           args: check
       - name: create tag
         run: |
-          VERSION=$(cargo metadata --format-version=1 --no-deps | jq -r '.packages[0].version')
+          VERSION=$(nix develop -c just version)
           git tag "v${VERSION}"
           git push origin "v${VERSION}"
       - name: run release

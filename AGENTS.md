@@ -39,7 +39,12 @@ This file provides guidance to coding agents collaborating on this repository.
 
 ## Development Commands
 
-- Format code and add license headers: `make check`
-- Run all tests: `make test`
+The Rust toolchain, [`just`](https://github.com/casey/just), and the other tools come from the Nix dev shell
+(`nix develop`, or `nix develop -c <cmd>` for one-off commands). `just` recipes wrap the commands (`just --list`).
+
+- Format code and add license headers: `just format`
+- Check formatting and license headers, and lint code: `just lint`
+- Run all tests (requires docker): `just test`
 - Run unit tests quickly: `cargo test -p polars-cypher --lib`
-- Check the minimum supported Rust version: `make msrv`
+- Check the minimum supported Rust version: `just msrv`
+- Verify the Nix package: `nix build`

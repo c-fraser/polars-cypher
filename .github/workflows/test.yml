@@ -14,15 +14,19 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: check code
-        run: make check
+      - name: install nix
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - name: lint code
+        run: nix develop -c just lint
       - name: run tests
-        run: make test
+        run: nix develop -c just test
   msrv:
     name: msrv
     runs-on: ubuntu-latest
     steps:
       - name: checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: install nix
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
       - name: check minimum supported rust version
-        run: make msrv
+        run: nix develop -c just msrv

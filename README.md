@@ -28,6 +28,15 @@ cargo add polars-cypher --features neo4j
 > The `neo4j` feature enables `Export`, which reads a graph from *Neo4j*
 > using [neo4rs](https://github.com/neo4j-labs/neo4rs).
 
+### Nix
+
+```shell
+# run without installing
+nix run github:c-fraser/polars-cypher
+# or, add it to your profile
+nix profile add github:c-fraser/polars-cypher
+```
+
 ### Releases
 
 Download a `polars-cypher` distribution for Linux (`x86_64` or `aarch64`) from a
